@@ -2,6 +2,12 @@
 __pycache__/
 *.py[codz]
 *$py.class
+*.bin
+*.csv
+*.idx
+acidentes.bin
+veiculos.bin
+Motor_Vehicle_Collisions_-_Crashes.csv
 
 # C extensions
 *.so
