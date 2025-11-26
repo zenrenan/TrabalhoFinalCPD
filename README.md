@@ -1,2 +1,2 @@
 # TrabalhoFinalCPD
-A partir de um arquivo csv de acidentes na cidade de Nova York, o programa faz a busca dos acidentes, pelo bairro, cep, data, hora, número de mortos ou feridos, tipos de veículos envolvidos ou causas do acidente.
+Trabalho Final de Classificação e Pesquisa de Dados (UFRGS 2025/2). Implementação de sistema de busca e indexação via Árvore B+ para base de dados de acidentes de NY (+1.5M registros).
