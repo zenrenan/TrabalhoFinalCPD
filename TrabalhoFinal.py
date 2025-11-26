@@ -2,29 +2,49 @@ import pandas as pd
 import pickle
 import os
 
+#nomes dos arquivos
 ARQUIVO_CSV = 'Motor_Vehicle_Collisions_-_Crashes.csv'
 FILE_ACIDENTES = 'acidentes.bin'
 FILE_VEICULOS = 'veiculos.bin'
 
-class GerenciadorArquivos:
-    def __init__(self, arquivo_acidentes, arquivo_veiculos):
-        self.arq_acidentes = arquivo_acidentes
-        self.arq_veiculos = arquivo_veiculos
+TIPOS_COLUNAS = {
+    'COLLISION_ID': str, 
+    'BOROUGH': str,
+    'ZIP CODE': str,
+    'NUMBER OF PERSONS INJURED': float, 
+    'NUMBER OF PERSONS KILLED': float,
+    'VEHICLE TYPE CODE 1': str,
+    'CONTRIBUTING FACTOR VEHICLE 1': str,
+    'VEHICLE TYPE CODE 2': str,
+    'CONTRIBUTING FACTOR VEHICLE 2': str,
+    'VEHICLE TYPE CODE 3': str,
+    'CONTRIBUTING FACTOR VEHICLE 3': str,
+    'VEHICLE TYPE CODE 4': str,
+    'CONTRIBUTING FACTOR VEHICLE 4': str,
+    'VEHICLE TYPE CODE 5': str,
+    'CONTRIBUTING FACTOR VEHICLE 5': str
+    }
 
-    def ler_todos_sequencialmente(self, limite=10):
-        print(f"\n--- Lendo os primeiros {limite} Acidentes ---")
-        with open(self.arq_acidentes, 'rb') as f:
+#teste para verificar se as leituras estão corretas
+def ler_amostra(arq_acidentes, arq_veiculos, limite=10):
+    if os.path.exists(arq_acidentes):
+        print(f"\nLendo os primeiros {limite} Acidentes \n")
+        with open(arq_acidentes, 'rb') as f:
             count = 0
             while count < limite:
                 try:
+                    posicao_inicial = f.tell()
                     registro = pickle.load(f)
-                    print(f"Posição (Offset): {f.tell()} | Dados: {registro}")
+                    print(f"Posição: {posicao_inicial} | Dados: {registro}")
                     count += 1
                 except EOFError:
                     break
+    else:
+        print(f"Arquivo {arq_acidentes} não encontrado")
         
+    if os.path.exists(arq_veiculos):
         print(f"\n--- Lendo os primeiros {limite} Veículos ---")
-        with open(self.arq_veiculos, 'rb') as f:
+        with open(arq_veiculos, 'rb') as f:
             count = 0
             while count < limite:
                 try:
@@ -33,11 +53,13 @@ class GerenciadorArquivos:
                     count += 1
                 except EOFError:
                     break
+    else:
+        print(f"Arquivo {arq_veiculos} não encontrado")
 
-    def buscar_por_offset(self, arquivo, offset):
-        with open(arquivo, 'rb') as f:
-            f.seek(offset)
-            return pickle.load(f)
+def buscar_por_offset(arquivo, offset):
+    with open(arquivo, 'rb') as f:
+        f.seek(offset)
+        return pickle.load(f)
 
 def processar_dados():
     cols = [
@@ -53,18 +75,20 @@ def processar_dados():
 
     print(f"Iniciando processamento de {ARQUIVO_CSV}...")
 
-    with open(FILE_ACIDENTES, 'wb') as f_acidentes, \
-         open(FILE_VEICULOS, 'wb') as f_veiculos:
+    with open(FILE_ACIDENTES, 'wb') as f_acidentes, open(FILE_VEICULOS, 'wb') as f_veiculos:
 
-        reader = pd.read_csv(ARQUIVO_CSV, usecols=cols, chunksize=50000, low_memory=False)
+        reader = pd.read_csv(ARQUIVO_CSV, usecols=cols, chunksize=50000, dtype=TIPOS_COLUNAS)
         
         total_acidentes = 0
         total_veiculos = 0
 
         for chunk in reader:
+            #limpa todas as linhas vazias que não deveriam ser vazias
             chunk = chunk.dropna(subset=['COLLISION_ID', 'BOROUGH', 'ZIP CODE'])
             
-            chunk['COLLISION_ID'] = chunk['COLLISION_ID'].astype(int)
+            #converte os str para int
+            chunk['COLLISION_ID'] = pd.to_numeric(chunk['COLLISION_ID'], errors='coerce').astype(int)
+            #converte o str para int e zera tudo que não puder ser convertido para int
             chunk['ZIP CODE'] = pd.to_numeric(chunk['ZIP CODE'], errors='coerce').fillna(0).astype(int)
             chunk['NUMBER OF PERSONS INJURED'] = chunk['NUMBER OF PERSONS INJURED'].fillna(0).astype(int)
             chunk['NUMBER OF PERSONS KILLED'] = chunk['NUMBER OF PERSONS KILLED'].fillna(0).astype(int)
@@ -89,7 +113,7 @@ def processar_dados():
                     
                     if pd.notna(tipo_veiculo) and str(tipo_veiculo).strip() != '':
                         veiculo = {
-                            'id_acidente': row['COLLISION_ID'], # FK para ligar ao acidente
+                            'id_acidente': row['COLLISION_ID'], 
                             'tipo': str(tipo_veiculo).strip().upper(),
                             'causa': str(causa).strip().upper() if pd.notna(causa) else 'UNSPECIFIED'
                         }
@@ -99,7 +123,6 @@ def processar_dados():
             print(f"Processado: {total_acidentes} acidentes e {total_veiculos} veículos...")
 
     print("-" * 30)
-    print("CONCLUSÃO DA ETAPA 2:")
     print(f"Arquivo '{FILE_ACIDENTES}' gerado com {total_acidentes} registros.")
     print(f"Arquivo '{FILE_VEICULOS}' gerado com {total_veiculos} registros.")
 
@@ -109,12 +132,10 @@ if __name__ == "__main__":
     else:
         print(f"Erro: Coloque o arquivo {ARQUIVO_CSV} na pasta.")
 
-    gerenciador = GerenciadorArquivos('acidentes.bin', 'veiculos.bin')
+    ler_amostra(FILE_ACIDENTES, FILE_VEICULOS, 10) 
     
-    gerenciador.ler_todos_sequencialmente()
-    
-    if os.path.exists('acidentes.bin'):
-        dado = gerenciador.buscar_por_offset('acidentes.bin', 0)
-        print(f"Li direto do byte 0: {dado}")
+    if os.path.exists(FILE_ACIDENTES):
+        dado = buscar_por_offset(FILE_ACIDENTES, 0)
+        print(f"\nTeste acesso ao byte 0: {dado}\n")
     else:
-        print("Arquivo 'acidentes.bin' ainda não existe. Rode o processamento primeiro.")
+        print("\nErro ao buscar offset\n")
