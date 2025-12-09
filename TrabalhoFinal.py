@@ -3,6 +3,8 @@ import pickle
 import os
 import bisect
 import sys
+from dataclasses import dataclass
+from collections import defaultdict
 
 # limite da recursão
 sys.setrecursionlimit(10000)
@@ -15,7 +17,35 @@ ARQUIVO_INDICE_ID = 'indice_id.idx'
 ARQUIVO_INDICE_BAIRRO = 'indice_bairro.idx'
 ARQUIVO_INDICE_DATA = 'indice_data.idx'
 ARQUIVO_INDICE_VEICULOS = 'indice_veiculos.idx'
+ARQUIVO_INDICE_ESTATISTICAS = 'indice_estatisticas.idx'
 
+@dataclass
+class Acidente:
+    id: int
+    data: int
+    data_original: str
+    hora: str
+    bairro: str
+    cep: int
+    feridos: int
+    mortos: int
+
+@dataclass
+class Veiculo:
+    id_acidente: int
+    tipo: str
+    causa: str
+    
+@dataclass
+class EstatisticaBairro:
+    bairro: str
+    total_acidentes: int = 0
+    total_feridos: int = 0
+    total_mortos: int = 0
+
+    @property
+    def media_feridos(self):
+        return self.total_feridos / self.total_acidentes if self.total_acidentes > 0 else 0
 # arvores
 class NoBPlus:
     def __init__(self, eh_folha=False):
@@ -240,7 +270,7 @@ def processar_dados():
             for row in chunk.to_dict('records'):
                 acidente = {
                     'id': row['COLLISION_ID'],
-                    'data': data_para_int(row['CRASH DATE']),
+                    'data': (row['CRASH DATE']),
                     'data_original': row['CRASH DATE'],
                     'hora': row['CRASH TIME'],
                     'bairro': str(row['BOROUGH']).strip().upper(),
@@ -256,11 +286,11 @@ def processar_dados():
                     causa = row.get(f'CONTRIBUTING FACTOR VEHICLE {i}')
                     
                     if pd.notna(tipo_veiculo) and str(tipo_veiculo).strip() != '':
-                        veiculo = {
-                            'id_acidente': row['COLLISION_ID'], 
-                            'tipo': str(tipo_veiculo).strip().upper(),
-                            'causa': str(causa).strip().upper() if pd.notna(causa) else 'UNSPECIFIED'
-                        }
+                        veiculo = Veiculo(
+                            id_acidente=row['COLLISION_ID'], 
+                            tipo=str(tipo_veiculo).strip().upper(),
+                            causa=str(causa).strip().upper() if pd.notna(causa) else 'UNSPECIFIED'
+                        )
                         pickle.dump(veiculo, f_veiculos)
                         total_veiculos += 1
             
@@ -271,32 +301,48 @@ def processar_dados():
 
 def criar_indices_do_zero():
     print("\n--- Criando Índices ---")
+
+    estatisticas_por_bairro = defaultdict(lambda: EstatisticaBairro(bairro=""))
     
     idxs = {
         'id': ArvoreBPlus(500),
         'bairro': ArvoreBPlus(500),
         'data': ArvoreBPlus(500),
-        'veiculos': ArvoreBPlus(500)
+        'veiculos': ArvoreBPlus(500),
+        'estatisticas': ArvoreBPlus(500)
     }
 
     # indexa os acidentes
     if os.path.exists(FILE_ACIDENTES):
-        print("Indexando Acidentes... ")
+        print("Indexando Acidentes e Calculando Estatísticas... ")
         with open(FILE_ACIDENTES, 'rb') as f:
             count = 0
             while True:
                 try:
                     offset = f.tell()
                     reg = pickle.load(f)
-                    
+
+                    data_key = data_para_int(reg['data'])
+                                              
                     idxs['id'].inserir(reg['id'], offset)
                     idxs['bairro'].inserir(reg['bairro'], offset)
-                    idxs['data'].inserir(reg['data'], offset)
+                    idxs['data'].inserir(data_key, offset)
+
+                    bairro_chave = reg['bairro']
+                    est = estatisticas_por_bairro[bairro_chave]
+                    est.bairro = bairro_chave
+                    est.total_acidentes += 1
+                    est.total_feridos += reg['feridos']
+                    est.total_mortos += reg['mortos']
                     
                     count += 1
                     if count % 50000 == 0: print(f"  {count} acidentes indexados...")
                 except EOFError:
                     break
+
+    print("Indexando Estatísticas Agregadas...")
+    for bairro, stats_obj in estatisticas_por_bairro.items():
+        idxs['estatisticas'].inserir(bairro, stats_obj)
     
     # indexa veiculos
     if os.path.exists(FILE_VEICULOS):
@@ -307,7 +353,7 @@ def criar_indices_do_zero():
                 try:
                     offset = f.tell()
                     reg = pickle.load(f)
-                    idxs['veiculos'].inserir(reg['id_acidente'], offset)
+                    idxs['veiculos'].inserir(reg.id_acidente, offset)
                     
                     count += 1
                     if count % 50000 == 0: print(f"  {count} veículos indexados...")
@@ -334,7 +380,8 @@ def carregar_indices():
         'id': ARQUIVO_INDICE_ID,
         'bairro': ARQUIVO_INDICE_BAIRRO,
         'data': ARQUIVO_INDICE_DATA,
-        'veiculos': ARQUIVO_INDICE_VEICULOS
+        'veiculos': ARQUIVO_INDICE_VEICULOS,
+        'estatisticas': ARQUIVO_INDICE_ESTATISTICAS
     }
     
     precisa_criar = False
@@ -367,7 +414,14 @@ if __name__ == "__main__":
         precisa_processar = True
             
     if precisa_processar:
-        for arq in [FILE_ACIDENTES, FILE_VEICULOS, ARQUIVO_INDICE_ID, ARQUIVO_INDICE_BAIRRO, ARQUIVO_INDICE_DATA, ARQUIVO_INDICE_VEICULOS]:
+        arquivos_para_remover = [
+            FILE_ACIDENTES, FILE_VEICULOS,
+            ARQUIVO_INDICE_ID, ARQUIVO_INDICE_BAIRRO,
+            ARQUIVO_INDICE_DATA, ARQUIVO_INDICE_VEICULOS,
+            ARQUIVO_INDICE_ESTATISTICAS
+        ]
+        
+        for arq in arquivos_para_remover:
             if os.path.exists(arq):
                 try: 
                     os.remove(arq)
@@ -405,7 +459,8 @@ if __name__ == "__main__":
                 uid = int(input("Digite o ID: "))
                 offset = indices['id'].buscar(uid)
                 if offset is not None:
-                    print(f"✅ ENCONTRADO:\n{buscar_por_offset(FILE_ACIDENTES, offset)}")
+                    reg = buscar_por_offset(FILE_ACIDENTES, offset)
+                    print(f"✅ ENCONTRADO:\n{reg}")
                 else: 
                     print("❌ Não encontrado.")
             except ValueError: 
@@ -425,8 +480,7 @@ if __name__ == "__main__":
                         print(f"\n--- Exibindo {idx+1} até {limit} de {len(offsets)} ---")
                         for off in offsets[idx:limit]:
                             reg = buscar_por_offset(FILE_ACIDENTES, off)
-                            d_orig = reg.get('data_original', 'N/A')
-                            print(f"ID: {reg['id']} | Data: {d_orig} | Bairro: {reg['bairro']} | Feridos: {reg['feridos']}")
+                            print(f"ID: {reg.id} | Data: {reg.data_original} | Bairro: {reg.bairro} | Feridos: {reg.feridos}")
                         
                         idx += 10
                         if idx < len(offsets):
@@ -455,8 +509,7 @@ if __name__ == "__main__":
                             print(f"\n--- Exibindo {idx+1} até {limit} de {len(offsets)} ---")
                             for off in offsets[idx:limit]:
                                 reg = buscar_por_offset(FILE_ACIDENTES, off)
-                                d_orig = reg.get('data_original', 'N/A')
-                                print(f"ID: {reg['id']} | Data: {d_orig} | Bairro: {reg['bairro']} | Feridos: {reg['feridos']}")
+                                print(f"ID: {reg['id']} | Data: {reg['data_original']} | Bairro: {reg['bairro']} | Feridos: {reg['feridos']}")
                             
                             idx += 10
                             if idx < len(offsets):
@@ -475,7 +528,7 @@ if __name__ == "__main__":
                     print(f"\nVeículos do acidente {uid}:")
                     for off in offsets:
                         v = buscar_por_offset(FILE_VEICULOS, off)
-                        print(f"Tipo: {v['tipo']} | Causa: {v['causa']}")
+                        print(f"Tipo: {v.tipo} | Causa: {v.causa}")
                 else: 
                     print("Nenhum veículo encontrado.")
             except ValueError: 
@@ -483,13 +536,11 @@ if __name__ == "__main__":
 
         elif opcao == '5':
             bairro = input("Digite o Bairro: ").strip().upper()
-            offsets = indices['bairro'].buscar_todos(bairro)
-            if not offsets:
-                print("Bairro não encontrado.")
+            stats_obj = indices ['estatisticas'].buscar(bairro)
+            
+            if stats_obj is None:
+                print("Bairro '{bairro}' não encontrado ou sem registro.")
             else:
-                total_feridos = 0
-                for off in offsets:
-                    reg = buscar_por_offset(FILE_ACIDENTES, off)
-                    total_feridos += reg['feridos']
-                media = total_feridos / len(offsets)
-                print(f"\n📊 {bairro}: Total Acidentes: {len(offsets)} | Total Feridos: {total_feridos} | Média: {media:.2f}")
+                print(f"\n📊 {bairro}: Total Acidentes: {stats_obj.total_acidentes} | Total Feridos: {stats_obj.total_feridos} | Média de feridos: {stats_obj.media_feridos:.2f}")
+        else:
+            print("Opção inválida.")
